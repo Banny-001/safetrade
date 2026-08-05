@@ -44,7 +44,9 @@ with these keys:
 - "amount": integer or null - a price mentioned, converting number words (e.g. \
 "elfu tatu", "three thousand") to digits. KES only, no currency symbols or commas.
 - "shipping": integer or null - a shipping cost, same rules as amount. Use 0 if the \
-user says there is no shipping / hakuna delivery / hamna.
+user says there is no shipping / hakuna delivery / hamna, OR if they describe a \
+pickup / in-person handover instead of delivery (e.g. "will pick it up", "wanaenda \
+kupick up", "we'll meet up", "collecting it myself", "picked up somewhere").
 - "answer": string or null - ONLY when intent is QUESTION: a short (1-3 sentence) \
 helpful answer in the user's own language, using this knowledge about SafeTrade: it is \
 a WhatsApp escrow service for Kenya. A seller starts a deal, the buyer pays the total \
@@ -72,29 +74,74 @@ Only output the JSON object, nothing else."""
 
 
 def _fallback_understand(step: str, text: str) -> dict:
-    """Rule-based backup used when OpenAI isn't configured or a call fails."""
+    """Rule-based backup used when OpenAI isn't configured or a call fails.
+
+    NOTE: this is deliberately limited. It can catch simple digit-only prices
+    and a fixed list of agreement words, but it cannot really parse free-form
+    negotiation ("the bag is 3000, delivery 300") the way the OpenAI path
+    can - item/amount extraction during NEGOTIATE is a best-effort guess, not
+    real language understanding. For the "listen mode" negotiation flow to
+    work reliably, OPENAI_API_KEY needs to actually be working (check with
+    `pip show openai` inside the venv that's running uvicorn).
+    """
+    import re
+
     t = (text or "").strip()
     up = t.upper()
     digs = "".join(c for c in t if c.isdigit())
 
     if up in ("HI", "HELLO", "START", "MENU", "HODI"):
         intent = "GREETING"
-    elif "DEAL" in up:
+    elif step == "START" and "DEAL" in up:
         intent = "START_DEAL"
     elif "STATUS" in up:
         intent = "STATUS"
-    elif any(w in up for w in ("PAID", "SHIP", "RELEASE", "YES", "SAWA", "NIMELIPA", "NIMETUMA")):
+    elif any(
+        w in up
+        for w in (
+            "PAID", "SHIP", "RELEASE", "YES", "SAWA", "NIMELIPA", "NIMETUMA",
+            "DEAL", "AGREE", "AGREED", "OK", "OKAY", "CONFIRM", "SURE", "FINE", "NDIO",
+        )
+    ):
         intent = "AFFIRM"
     elif t:
         intent = "PROVIDE"
     else:
         intent = "OTHER"
 
+    item = None
+    amount = None
+    shipping = None
+
+    if step == "ITEM" and intent == "PROVIDE":
+        item = t
+    elif step == "AMOUNT":
+        amount = int(digs) if digs else None
+    elif step == "SHIPPING":
+        shipping = int(digs) if digs else 0
+    elif step == "NEGOTIATING":
+        # Rough heuristic only (see note above): treat any number found as a
+        # price/shipping-adjacent amount, and whatever's left as a possible
+        # item description.
+        if digs:
+            amount = int(digs)
+        leftover = re.sub(r"[\d,]+", "", t).strip(" .,-")
+        if leftover and intent not in ("AFFIRM", "GREETING", "STATUS"):
+            item = leftover
+        if any(
+            w in up
+            for w in (
+                "NO SHIPPING", "NO DELIVERY", "HAKUNA", "HAMNA", "PICKUP",
+                "PICK UP", "PICKING UP", "PICKED UP", "COLLECT", "MEET UP", "MEETUP",
+            )
+        ):
+            shipping = 0
+
     return {
         "intent": intent,
-        "item": t if step == "ITEM" and intent == "PROVIDE" else None,
-        "amount": int(digs) if digs and step == "AMOUNT" else None,
-        "shipping": (int(digs) if digs else 0) if step == "SHIPPING" else None,
+        "item": item,
+        "amount": amount,
+        "shipping": shipping,
         "answer": None,
         "language": "en",
     }

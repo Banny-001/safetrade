@@ -1,9 +1,9 @@
-import SafeTradeChat from "./components/SafeTradeChat";
+import SafeTradeLiveChat from "./components/SafeTradeLiveChat";
 
 export default function Home() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-100 p-6">
-      <SafeTradeChat />
+      <SafeTradeLiveChat />
     </main>
   );
 }
